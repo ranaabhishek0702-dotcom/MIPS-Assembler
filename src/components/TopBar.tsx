@@ -18,9 +18,6 @@ export const TopBar: React.FC<TopBarProps> = ({
           <h1 className="text-sm font-semibold tracking-wide text-zinc-100 font-mono">
             MIPS IDE
           </h1>
-          <span className="text-[10px] uppercase font-mono px-1.5 py-0.5 rounded bg-zinc-800 border border-zinc-700 text-zinc-400 font-medium">
-            Phase 1
-          </span>
         </div>
       </div>
 
