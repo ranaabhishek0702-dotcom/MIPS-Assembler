@@ -6,7 +6,7 @@ import {
   REGISTER_MAP,
   runProgram,
 } from "./index";
-import { MIPS_EXAMPLES } from "@/lib/examples";
+import { DEFAULT_MIPS_CODE, MIPS_EXAMPLES } from "@/lib/examples";
 import {
   instructions as languageInstructions,
   pseudoInstructions as languagePseudos,
@@ -127,6 +127,8 @@ main:
     jal helper
     mult $t0, $t1
     div $t0, $t1
+    mul $t0, $t1, $t2
+    rem $t0, $t1, $t2
     mfhi $t2
     mflo $t3
     mthi $t2
@@ -502,5 +504,184 @@ main:
     expect(end.hitBreakpoint).toBe(false);
     expect(end.halted).toBe(true);
     expect(end.registers[REGISTER_MAP.$t0]).toBe(3);
+  });
+});
+
+describe("Branches with a constant operand", () => {
+  // $t1 holds the result: 1 when the branch is taken, 0 when it is not.
+  const branchResult = (probe: string, setup: string): number => {
+    const code = `
+.text
+.globl main
+main:
+    li $t1, 0
+${setup}
+${probe}
+    j done
+taken:
+    li $t1, 1
+done:
+    li $v0, 10
+    syscall
+`;
+    const state = createSession(code).run();
+    expect(state.error).toBeNull();
+    return state.registers[REGISTER_MAP.$t1];
+  };
+
+  it("accepts a constant as the second operand of beq and bne", () => {
+    expect(branchResult("    beq $t0, 5, taken", "    li $t0, 5")).toBe(1);
+    expect(branchResult("    beq $t0, 5, taken", "    li $t0, 4")).toBe(0);
+    expect(branchResult("    bne $t0, 5, taken", "    li $t0, 5")).toBe(0);
+    expect(branchResult("    bne $t0, 5, taken", "    li $t0, 6")).toBe(1);
+  });
+
+  it("accepts a constant in either operand position", () => {
+    expect(branchResult("    beq 3, $t0, taken", "    li $t0, 3")).toBe(1);
+    expect(branchResult("    beq 3, $t0, taken", "    li $t0, 4")).toBe(0);
+  });
+
+  it("accepts a constant with blt, bgt, ble and bge", () => {
+    expect(branchResult("    blt $t0, 5, taken", "    li $t0, 3")).toBe(1);
+    expect(branchResult("    blt $t0, 5, taken", "    li $t0, 7")).toBe(0);
+    expect(branchResult("    bgt $t0, 5, taken", "    li $t0, 7")).toBe(1);
+    expect(branchResult("    bgt $t0, 5, taken", "    li $t0, 3")).toBe(0);
+    expect(branchResult("    ble $t0, 3, taken", "    li $t0, 3")).toBe(1);
+    expect(branchResult("    ble $t0, 3, taken", "    li $t0, 4")).toBe(0);
+    expect(branchResult("    bge $t0, 3, taken", "    li $t0, 3")).toBe(1);
+    expect(branchResult("    bge $t0, 3, taken", "    li $t0, 2")).toBe(0);
+    expect(branchResult("    blt 3, $t0, taken", "    li $t0, 7")).toBe(1);
+  });
+
+  it("materialises a constant that does not fit in 16 bits", () => {
+    expect(
+      branchResult("    beq $t0, 100000, taken", "    li $t0, 100000")
+    ).toBe(1);
+    expect(
+      branchResult("    beq $t0, -100000, taken", "    li $t0, -100000")
+    ).toBe(1);
+  });
+
+  it("expands the constant into $at and emits only real instructions", () => {
+    const program = new Assembler(`
+.text
+main:
+    beq $t0, 5, done
+done:
+    nop
+`).assemble();
+    expect(program.instructions.map((i) => i.opcode)).toEqual([
+      "addiu",
+      "beq",
+      "nop",
+    ]);
+    expect(program.instructions[0].operands[0]).toEqual({
+      type: "reg",
+      reg: REGISTER_MAP.$at,
+    });
+  });
+
+  it("still rejects operands that are not registers, constants or labels", () => {
+    expect(() =>
+      new Assembler("beq $t0, $t1, 5").assemble()
+    ).toThrow(/Expected label operand #3/);
+    expect(() =>
+      new Assembler("add $t0, 5, $t1").assemble()
+    ).toThrow(/Expected register operand #2/);
+    expect(() =>
+      new Assembler("beq 1, 2, main\nmain:").assemble()
+    ).toThrow(/cannot be constants/);
+  });
+});
+
+describe("mul and rem", () => {
+  const runWith = (body: string) => {
+    const code = `
+.text
+.globl main
+main:
+${body}
+    li $v0, 10
+    syscall
+`;
+    const state = createSession(code).run();
+    expect(state.error).toBeNull();
+    return state.registers;
+  };
+
+  it("multiplies with the three-operand form", () => {
+    const regs = runWith(`
+    li $t0, 6
+    li $t1, 7
+    mul $t2, $t0, $t1`);
+    expect(regs[REGISTER_MAP.$t2]).toBe(42);
+  });
+
+  it("accepts a constant third operand", () => {
+    const regs = runWith(`
+    li $t0, 6
+    mul $t2, $t0, 5`);
+    expect(regs[REGISTER_MAP.$t2]).toBe(30);
+  });
+
+  it("keeps the low 32 bits of a large product", () => {
+    const regs = runWith(`
+    li $t0, 100000
+    li $t1, 100000
+    mul $t2, $t0, $t1`);
+    expect(regs[REGISTER_MAP.$t2]).toBe(Math.imul(100000, 100000));
+  });
+
+  it("computes the remainder with the sign of the dividend", () => {
+    expect(
+      runWith(`
+    li $t0, 17
+    li $t1, 5
+    rem $t2, $t0, $t1`)[REGISTER_MAP.$t2]
+    ).toBe(2);
+    expect(
+      runWith(`
+    li $t0, -17
+    li $t1, 5
+    rem $t2, $t0, $t1`)[REGISTER_MAP.$t2]
+    ).toBe(-2);
+  });
+
+  it("expands into mult/mflo and div/mfhi", () => {
+    const program = new Assembler(`
+.text
+main:
+    mul $t0, $t1, $t2
+    rem $t3, $t1, $t2
+`).assemble();
+    expect(program.instructions.map((i) => i.opcode)).toEqual([
+      "mult",
+      "mflo",
+      "div",
+      "mfhi",
+    ]);
+  });
+
+  it("still reports a register operand it cannot use", () => {
+    expect(() => new Assembler("mul $t0, $t1").assemble()).toThrow(
+      /Missing operand for 'mul'/
+    );
+  });
+});
+
+describe("Starter template", () => {
+  it("runs cleanly and prints a message", () => {
+    const state = createSession(DEFAULT_MIPS_CODE).run();
+    expect(state.error).toBeNull();
+    expect(state.output).toBe("Hello from MIPS!\n");
+    expect(state.halted).toBe(true);
+  });
+
+  it("assembles to real instructions only", () => {
+    const program = new Assembler(DEFAULT_MIPS_CODE).assemble();
+    const realSet = new Set(languageInstructions);
+    for (const inst of program.instructions) {
+      expect(realSet.has(inst.opcode)).toBe(true);
+    }
   });
 });

@@ -54,6 +54,8 @@ export const instructions = [
   "jalr",
   "mult",
   "div",
+  "mul",
+  "rem",
   "mfhi",
   "mflo",
   "mthi",

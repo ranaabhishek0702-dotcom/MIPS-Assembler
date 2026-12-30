@@ -52,6 +52,7 @@ const BRANCH_1REG = new Set(["blez", "bgtz", "bltz", "bgez", "beqz", "bnez"]);
 const PSEUDO_BRANCH_2REG = new Set(["blt", "bgt", "ble", "bge"]);
 
 const MULT_DIV_OPS = new Set(["mult", "multu", "div", "divu"]);
+const MUL_REM_OPS = new Set(["mul", "rem"]);
 const HILO_RD_OPS = new Set(["mfhi", "mflo"]);
 const HILO_RS_OPS = new Set(["mthi", "mtlo"]);
 
@@ -65,6 +66,7 @@ const KNOWN_OPCODES = new Set([
   ...BRANCH_1REG,
   ...PSEUDO_BRANCH_2REG,
   ...MULT_DIV_OPS,
+  ...MUL_REM_OPS,
   ...HILO_RD_OPS,
   ...HILO_RS_OPS,
   "lui",
@@ -287,6 +289,95 @@ export class Assembler {
       encoded: 0,
     });
     this.textAddress += 4;
+  }
+
+  /**
+   * Emits the shortest instruction sequence that loads `value` into `reg`:
+   * addiu for 16-bit values, ori for small unsigned values, otherwise
+   * lui + ori with a sign-compensated upper half.
+   */
+  private emitLoadImmediate(
+    reg: number,
+    value: number,
+    lineNumber: number,
+    sourceLine: string
+  ): void {
+    const rt: Operand = { type: "reg", reg };
+    const zero: Operand = { type: "reg", reg: ZERO_REG };
+    const v = value | 0;
+
+    if (v >= -32768 && v <= 32767) {
+      this.emit(
+        "addiu",
+        [rt, zero, { type: "imm", value: v }],
+        lineNumber,
+        sourceLine
+      );
+      return;
+    }
+
+    if (v >= 0 && v <= 65535) {
+      this.emit(
+        "ori",
+        [rt, zero, { type: "imm", value: v }],
+        lineNumber,
+        sourceLine
+      );
+      return;
+    }
+
+    const lower = v & 0xffff;
+    const upper = (v >>> 16) & 0xffff;
+
+    this.emit("lui", [rt, { type: "imm", value: upper }], lineNumber, sourceLine);
+    if (lower !== 0) {
+      this.emit(
+        "ori",
+        [rt, rt, { type: "imm", value: lower }],
+        lineNumber,
+        sourceLine
+      );
+    }
+  }
+
+  /**
+   * Reads the two compared operands of a branch as registers, materialising a
+   * constant into $at the way MARS does, so `beq $t0, 5, label` assembles.
+   */
+  private branchRegisterOperands(
+    opcode: string,
+    ops: Operand[],
+    lineNumber: number,
+    sourceLine: string
+  ): [Operand, Operand] {
+    const toRegister = (op: Operand | undefined, idx: number): Operand => {
+      if (!op) {
+        this.error(
+          `Missing operand for '${opcode}' at line ${lineNumber}`,
+          lineNumber
+        );
+      }
+      if (op.type === "reg") {
+        return op;
+      }
+      if (op.type === "imm") {
+        this.emitLoadImmediate(AT_REG, op.value, lineNumber, sourceLine);
+        return { type: "reg", reg: AT_REG };
+      }
+      this.error(
+        `Expected register operand #${idx + 1} for '${opcode}' at line ${lineNumber}`,
+        lineNumber
+      );
+    };
+
+    if (ops[0]?.type === "imm" && ops[1]?.type === "imm") {
+      this.error(
+        `Both compared operands of '${opcode}' cannot be constants at line ${lineNumber}`,
+        lineNumber
+      );
+    }
+
+    return [toRegister(ops[0], 0), toRegister(ops[1], 1)];
   }
 
   private handleDirective(): void {
@@ -720,22 +811,31 @@ export class Assembler {
       );
     }
 
-    // Branches: beq/bne rs, rt, label
+    // Branches: beq/bne rs, rt, label. A constant is accepted where a register
+    // is expected and is materialised into $at, as MARS does.
     if (BRANCH_2REG.has(opcode)) {
       expectCount(3);
-      const rs = expectReg(0);
-      const rt = expectReg(1);
       const target = expectLabel(2);
+      const [rs, rt] = this.branchRegisterOperands(
+        opcode,
+        ops,
+        line,
+        sourceLine
+      );
       this.emit(opcode, [rs, rt, target], line, sourceLine);
       return;
     }
 
-    // Pseudo branches: blt, bgt, ble, bge rs, rt, label
+    // Pseudo branches: blt, bgt, ble, bge rs, rt, label (constants allowed)
     if (PSEUDO_BRANCH_2REG.has(opcode)) {
       expectCount(3);
-      const rs = expectReg(0);
-      const rt = expectReg(1);
       const target = expectLabel(2);
+      const [rs, rt] = this.branchRegisterOperands(
+        opcode,
+        ops,
+        line,
+        sourceLine
+      );
       const at: Operand = { type: "reg", reg: AT_REG };
       const zero: Operand = { type: "reg", reg: ZERO_REG };
       if (opcode === "blt") {
@@ -819,6 +919,36 @@ export class Assembler {
       return;
     }
 
+    // mul rd, rs, rt  ->  mult rs, rt ; mflo rd
+    // rem rd, rs, rt  ->  div  rs, rt ; mfhi rd
+    // The third operand may also be a constant, which is materialised into $at.
+    if (MUL_REM_OPS.has(opcode)) {
+      expectCount(3);
+      const rd = expectReg(0);
+      const rs = expectReg(1);
+      const rtOp = ops[2];
+      let rt: Operand;
+      if (rtOp.type === "reg") {
+        rt = rtOp;
+      } else if (rtOp.type === "imm") {
+        this.emitLoadImmediate(AT_REG, rtOp.value, line, sourceLine);
+        rt = { type: "reg", reg: AT_REG };
+      } else {
+        this.error(
+          `Expected register operand #3 for '${opcode}' at line ${line}`,
+          line
+        );
+      }
+      if (opcode === "mul") {
+        this.emit("mult", [rs, rt], line, sourceLine);
+        this.emit("mflo", [rd], line, sourceLine);
+      } else {
+        this.emit("div", [rs, rt], line, sourceLine);
+        this.emit("mfhi", [rd], line, sourceLine);
+      }
+      return;
+    }
+
     // mfhi, mflo, mthi, mtlo: op r
     if (HILO_RD_OPS.has(opcode) || HILO_RS_OPS.has(opcode)) {
       expectCount(1);
@@ -834,48 +964,7 @@ export class Assembler {
       expectCount(2);
       const rt = expectReg(0);
       const imm = expectImm(1, -2147483648, 4294967295);
-      const v = imm.value | 0;
-      const zero: Operand = { type: "reg", reg: ZERO_REG };
-      if (v >= -32768 && v <= 32767) {
-        this.emit(
-          "addiu",
-          [rt, zero, { type: "imm", value: v }],
-          line,
-          sourceLine
-        );
-      } else if (v >= 0 && v <= 65535) {
-        this.emit(
-          "ori",
-          [rt, zero, { type: "imm", value: v }],
-          line,
-          sourceLine
-        );
-      } else {
-        const upper = (v >>> 16) & 0xffff;
-        const lower = v & 0xffff;
-        if (lower === 0) {
-          this.emit(
-            "lui",
-            [rt, { type: "imm", value: upper }],
-            line,
-            sourceLine
-          );
-        } else {
-          const at: Operand = { type: "reg", reg: AT_REG };
-          this.emit(
-            "lui",
-            [at, { type: "imm", value: upper }],
-            line,
-            sourceLine
-          );
-          this.emit(
-            "ori",
-            [rt, at, { type: "imm", value: lower }],
-            line,
-            sourceLine
-          );
-        }
-      }
+      this.emitLoadImmediate(rt.reg, imm.value, line, sourceLine);
       return;
     }
 
