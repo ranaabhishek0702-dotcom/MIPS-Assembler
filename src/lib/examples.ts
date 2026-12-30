@@ -47,6 +47,14 @@ loop:
     j loop
 
 done:
+    li $v0, 4          # print prompt
+    la $a0, prompt
+    syscall
+
+    li $v0, 1          # print integer sum
+    move $a0, $t1
+    syscall
+
     li $v0, 10         # exit program
     syscall
 `,
@@ -59,8 +67,12 @@ done:
 .globl main
 main:
     li $a0, 5          # argument n = 5
-    jal fact           # call fact(5)
-    move $s0, $v0      # save result
+    jal fact           # call fact(5) -> returns 120 in $v0
+    move $s0, $v0      # save result in $s0
+
+    li $v0, 1          # print integer result
+    move $a0, $s0
+    syscall
 
     li $v0, 10         # exit program
     syscall
@@ -113,7 +125,43 @@ loop:
     j loop
 
 done:
+    li $v0, 1          # print integer sum
+    move $a0, $t3
+    syscall
+
     li $v0, 10         # exit program
+    syscall
+`,
+  },
+  {
+    id: "read-int",
+    name: "Read Integer",
+    code: `# Read an integer from Input (stdin) and print it back
+# Enter a number in the Input panel before clicking Run.
+.data
+msg: .asciiz "You entered: "
+nl:  .asciiz "\\n"
+
+.text
+.globl main
+main:
+    li $v0, 5          # syscall 5: read integer from stdin
+    syscall
+    move $t0, $v0      # save input integer
+
+    li $v0, 4          # syscall 4: print string
+    la $a0, msg
+    syscall
+
+    li $v0, 1          # syscall 1: print integer
+    move $a0, $t0
+    syscall
+
+    li $v0, 4          # print trailing newline
+    la $a0, nl
+    syscall
+
+    li $v0, 10         # syscall 10: exit
     syscall
 `,
   },

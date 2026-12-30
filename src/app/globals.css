@@ -39,3 +39,43 @@ body {
 ::-webkit-scrollbar-thumb:hover {
   background: #52525b;
 }
+
+/* Monaco debugger decorations */
+.mips-active-line {
+  background-color: rgba(59, 130, 246, 0.16) !important;
+  border-left: 2px solid #60a5fa;
+}
+
+.mips-active-glyph {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.mips-active-glyph::before {
+  content: "";
+  display: block;
+  width: 0;
+  height: 0;
+  margin-left: 4px;
+  margin-top: 4px;
+  border-top: 5px solid transparent;
+  border-bottom: 5px solid transparent;
+  border-left: 7px solid #60a5fa;
+}
+
+.mips-breakpoint-glyph::before {
+  content: "";
+  display: block;
+  width: 9px;
+  height: 9px;
+  margin-left: 4px;
+  margin-top: 5px;
+  border-radius: 9999px;
+  background-color: #ef4444;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.15);
+}
+
+.mips-error-line {
+  background-color: rgba(239, 68, 68, 0.12) !important;
+}
