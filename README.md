@@ -1,151 +1,121 @@
 # MIPS IDE
 
-A beginner-friendly, browser-based MIPS assembly editor and simulator running entirely client-side.
+A browser-based MIPS assembler and simulator. Write MIPS assembly, assemble it, then run or step through it while watching the registers and memory change. Everything runs client-side: no backend, no account, no install.
 
-> **Note:** This project is an **assembler + simulator, NOT a compiler**. It accepts MIPS assembly text, assembles it into machine instructions, and executes them step-by-step or continuously within a simulated MIPS architectural state entirely inside the user's browser—with zero server round-trips.
+**[Live demo](https://mips-assembler.vercel.app)** · **[Source](https://github.com/ranaabhishek0702-dotcom/MIPS-Assembler)**
 
----
+## Features
 
-## Overview & Architecture
+- **Editor.** Monaco with a MIPS grammar: instructions, pseudo-instructions, directives, registers and labels are highlighted, and the current line is marked while stepping.
+- **Starter program.** The editor opens with a program that prints `Hello from MIPS!` and exits cleanly, so Run does something useful on the first click.
+- **Run.** Assembles the whole program and executes it. `Ctrl+Enter` (or `Cmd+Enter`) runs from anywhere in the editor.
+- **Step, Back, Reset.** Execute one instruction at a time, undo the last instruction, or start over. Stepping is backed by a bounded history, so Back is limited to the last 1,000 instructions.
+- **Breakpoints.** Click the editor gutter; Run stops at the breakpoint with the state intact.
+- **Registers.** All 32 general-purpose registers plus `PC`, `HI` and `LO`, in hex or decimal, with the values changed by the last step highlighted.
+- **Memory.** Hex and ASCII view of simulated memory, with jumps to `.text`, `.data` and the stack.
+- **Input.** A stdin buffer the program reads line by line through syscalls 5 and 8.
+- **Actionable errors.** Assembler and runtime errors carry the source line, for example `Unknown instruction 'frobnicate' at line 4` or `Immediate out of range (100000; valid range -32768..32767) for 'addi' at line 3`.
+- **Examples.** Hello World, Sum 1 to N, Factorial (recursive), Array Loop and Read Integer.
 
-MIPS IDE is modeled after fast online competitive programming and learning environments (similar to CodeChef's layout):
+## Instruction set
 
-- **Code Editor (Left Pane):** Monaco Editor with custom MIPS syntax highlighting (directives, instructions, pseudo-instructions, registers, labels, and numbers) and custom dark theme.
-- **Input & Output (Right Pane):** Stdin input buffer and monospace stdout/stderr output panel with runtime error rendering.
-- **Pure TypeScript Engine (`src/engine/`):** Isolated execution engine with zero dependencies on React, Next.js, or DOM APIs for maximum testability and portability.
+| Category | Mnemonics |
+| --- | --- |
+| Arithmetic | `add` `addu` `sub` `subu` `addi` `addiu` `mult` `multu` `div` `divu` `mul` `rem` `mfhi` `mflo` `mthi` `mtlo` |
+| Logic and shifts | `and` `or` `xor` `nor` `andi` `ori` `xori` `sll` `srl` `sra` `sllv` `srlv` `srav` |
+| Comparison | `slt` `sltu` `slti` `sltiu` |
+| Memory | `lw` `sw` `lb` `lbu` `lh` `lhu` `sh` `sb` `lui` |
+| Branches | `beq` `bne` `blez` `bgtz` `bltz` `bgez` `beqz` `bnez` |
+| Jumps | `j` `jal` `jr` `jalr` |
+| Other | `syscall` `nop` |
 
----
+`mul` and `rem` are the three-operand forms, `mul $d, $s, $t` and `rem $d, $s, $t`. They are expanded during assembly into `mult` + `mflo` and `div` + `mfhi`, so `mult`/`div` leave their result in `HI`/`LO` while `mul`/`rem` write a register directly. A constant is accepted as the third operand.
 
-## Planned Feature Roadmap
+Pseudo-instructions: `li` `la` `move` `blt` `bgt` `ble` `bge` `not` `neg` `abs`. They are expanded into real instructions during assembly.
 
-- [x] **Phase 1: Project Foundation & UI Shell**
-  - Next.js (App Router) + TypeScript in strict mode
-  - Tailwind CSS dark-themed full-viewport layout
-  - Monaco editor with custom MIPS Monarch grammar and theme
-  - Custom pointer-event resizable pane divider with mobile-responsive collapse
-  - Pure TypeScript engine (`runProgram`)
-  - Full static export (`output: 'export'`)
-  - ESLint + Prettier + Vitest configuration with automated unit tests
-- [x] **Phase 2: Lexer & Two-Pass Assembler**
-  - Tokenizer and lexical analysis for MIPS instructions and directives
-  - Two-pass assembler with symbol table and label resolution
-  - Binary encoding into 32-bit MIPS machine code (R-type, I-type, J-type)
-  - Data segment allocation (`.asciiz`, `.ascii`, `.word`, `.half`, `.byte`, `.space`)
-  - Pseudo-instruction expansion (`li`, `la`, `move`, `blt`, `bgt`, `ble`, `bge`, `not`, `neg`, `abs`)
-  - Line-numbered assembler errors surfaced directly as editor markers
-- [x] **Phase 3: Client-side MIPS Simulator & CPU Architecture**
-  - 32 general-purpose registers (`$0` to `$31`), `PC`, `HI`, `LO`
-  - Flat byte-addressed simulated memory (text, data, heap, and stack)
-  - Execution cycle (fetch, decode, execute, memory access, writeback)
-  - Syscall handling (print integer, print string, read integer, read string, exit) with line-by-line stdin and clear EOF errors
-  - Step-limit safeguard (1,000,000 steps) and missing-exit detection
-- [x] **Phase 4: Stepper, Register Inspector & Memory Visualizer**
-  - Step-forward, step-backward (bounded undo history), reset, breakpoint, and continuous run controls
-  - Real-time register state table (all 32 + `PC`, `HI`, `LO`) with changed-value highlighting and hex/dec toggle
-  - Memory hex/ASCII inspection viewer with segment quick-jumps (`.data`, stack, `.text`)
-  - Active source line highlighting and gutter breakpoints in Monaco editor
-- [ ] **Phase 5: Interactive Learning & Polish**
-  - Built-in interactive MIPS tutorials and guided exercises
-  - Code sharing and export/import functionality
-  - Instruction reference search drawer
+Branch operands: `beq`, `bne`, `blt`, `bgt`, `ble` and `bge` accept a constant where a register is expected, in either position. The constant is materialised into `$at` and the branch compares against it, the way MARS does:
 
----
+```
+beq $t0, 5, done     # assembles as
+                     #   addiu $at, $zero, 5
+                     #   beq   $t0, $at, done
+```
 
-## Getting Started
+Constants that do not fit in 16 bits are built with `lui`/`ori`. Two constant operands, or an operand that is neither a register, a constant nor a label, is still an error. Because the expansion uses `$at`, do not keep a live value there across such a branch.
 
-### Prerequisites
+Directives: `.data` `.text` `.globl` `.word` `.byte` `.half` `.space` `.ascii` `.asciiz` `.align`.
 
-- Node.js 20+ (recommended v22+)
-- npm 10+
+Registers: all named registers (`$zero`, `$t0`, `$sp`, `$ra`, and so on) and `$0` through `$31`.
 
-### Installation
+### Syscalls
+
+| `$v0` | Service |
+| --- | --- |
+| 1 | print integer in `$a0` |
+| 4 | print null-terminated string at address in `$a0` |
+| 5 | read integer from stdin into `$v0` |
+| 8 | read string into buffer at `$a0`, length `$a1` |
+| 10 | exit |
+| 11 | print character in `$a0` |
+| 12 | read character into `$v0` |
+| 17 | exit with code in `$a0` |
+
+stdin is consumed one line per read. Running out of input is a normal error, not a crash: `End of input (stdin) reached while reading integer (syscall 5)`.
+
+### Memory map
+
+| Segment | Start |
+| --- | --- |
+| `.text` | `0x00400000` |
+| `.data` | `0x10010000` |
+| Stack | grows down from `0x7ffffffc` |
+
+## How the engine works
+
+`src/engine/` is plain TypeScript with no React, DOM or Next.js imports, so it can be tested and reused on its own.
+
+1. **`lexer.ts`** turns source into tokens with line and column positions.
+2. **`assembler.ts`** assembles in two passes. Pass one records labels and directives, lays out the data segment and expands pseudo-instructions; pass two resolves label references and encodes every instruction.
+3. **`encoder.ts`** produces 32-bit R, I and J type machine code.
+4. **`simulator.ts`** runs fetch, decode, execute, memory access and writeback over 32 registers, `PC`, `HI`, `LO` and flat byte-addressed memory. It owns syscalls, the stdin buffer, and a 1,000,000 step limit that turns a runaway loop into `step limit reached at line 6` instead of a frozen tab.
+5. **`session.ts`** wraps the simulator for the UI: single steps, bounded undo history, breakpoints and change tracking for the register panel.
+
+The UI talks to the engine through one function, `runProgram(source, input)`, which returns `{ output, error, errorLine }`. Stepping uses `createSession(source, input, breakpoints)`.
+
+## Getting started
+
+Requires Node.js 20 or newer and npm 10 or newer.
 
 ```bash
 npm install
+npm run dev          # http://localhost:3000
+npm test             # 48 unit tests (Vitest)
+npm run lint         # ESLint
+npm run build        # static export in out/
 ```
 
-### Development Server
+`next.config.ts` sets `output: 'export'`, so `npm run build` emits a fully static site in `out/` that can be served from any static host.
 
-Starts the Next.js development server at [http://localhost:3000](http://localhost:3000):
-
-```bash
-npm run dev
-```
-
-### Static Production Build
-
-Generates an optimized static production export in the `out/` directory:
-
-```bash
-npm run build
-```
-
-### Run Unit Tests
-
-Executes the Vitest test suite:
-
-```bash
-npm test
-```
-
-### Linting & Formatting
-
-```bash
-npm run lint          # Run ESLint
-npm run format        # Format files with Prettier
-npm run format:check  # Check formatting compliance
-```
-
----
-
-## Project Structure
+## Project structure
 
 ```
-MIPS_ASSEMBLER/
-├── src/
-│   ├── app/
-│   │   ├── favicon.ico
-│   │   ├── globals.css          # Dark-theme root styles and scrollbar overrides
-│   │   ├── layout.tsx           # Full-viewport HTML root layout
-│   │   └── page.tsx             # Dynamic client entry point for Monaco editor
-│   ├── components/
-│   │   ├── CodeEditor.tsx       # Monaco Editor wrapper with MIPS language, line highlight, markers & breakpoints
-│   │   ├── EditorHeader.tsx     # Header bar with Examples dropdown and Settings
-│   │   ├── InputPanel.tsx       # Stdin input textarea with helper notes
-│   │   ├── MemoryViewer.tsx     # Hex/ASCII memory viewer with segment quick-jumps
-│   │   ├── OutputPanel.tsx      # Monospace terminal output & error display
-│   │   ├── RegistersPanel.tsx   # All 32 registers + PC/HI/LO with change highlight
-│   │   ├── ResizableDivider.tsx # Draggable vertical divider with pointer events
-│   │   ├── RightPane.tsx        # Right pane (Run/Step/Back/Reset + I/O, Registers, Memory tabs)
-│   │   ├── TopBar.tsx           # Application header and GitHub repository link
-│   │   └── Workspace.tsx        # Main responsive layout and simulation session state
-│   ├── engine/
-│   │   ├── assembler.ts         # Two-pass assembler with pseudo-instruction expansion
-│   │   ├── encoder.ts           # 32-bit R/I/J machine code encoder
-│   │   ├── index.ts             # Pure TS engine entry point (runProgram, createSession)
-│   │   ├── index.test.ts        # Engine, assembler, error, and stepping tests
-│   │   ├── lexer.ts             # Tokenizer with line/column diagnostics
-│   │   ├── memory.ts            # Paged flat byte-addressed memory
-│   │   ├── registers.ts         # Named and numbered register mappings ($0-$31)
-│   │   ├── session.ts           # Stepwise debugging session with bounded undo history
-│   │   ├── simulator.ts         # Fetch-decode-execute CPU simulator and syscalls
-│   │   └── types.ts             # Shared engine types and EngineError
-│   └── lib/
-│       ├── examples.ts          # Sample MIPS programs (Hello World, Factorial, Read Int, etc.)
-│       ├── mipsLanguage.ts      # Custom Monaco Monarch tokenizer and dark theme
-│       └── mipsLanguage.test.ts # Grammar token coverage unit tests
-├── .prettierrc
-├── .prettierignore
-├── eslint.config.mjs
-├── next.config.ts               # Next.js configuration with output: 'export'
-├── package.json
-├── tsconfig.json
-├── vitest.config.mts
-└── README.md
+src/
+├── app/                 Next.js App Router entry, layout and global styles
+├── components/          Editor, panels, resizable layout, workspace state
+├── engine/              Lexer, assembler, encoder, memory, simulator, session
+│   └── index.test.ts    Engine, assembler, syscall, error and stepping tests
+└── lib/                 MIPS Monarch grammar and theme, example programs
 ```
 
----
+## Status and known gaps
+
+Working today: assembling, running, stepping forwards and backwards, breakpoints, register and memory inspection, syscalls, line-numbered errors, constant operands in branches, `mul` and `rem`, the starter program and the five built-in examples. The engine and the editor grammar are covered by 48 unit tests (`npm test`).
+
+Not implemented, and rejected with a clear error rather than assembled incorrectly:
+
+- **Floating point, traps and exceptions, multi-file linking.**
+- **Syntax highlighting for every accepted mnemonic.** The editor grammar covers the common instructions; `multu`, `divu`, `lhu`, `sllv`, `srlv`, `srav`, `bltz`, `bgez`, `beqz`, `bnez` and the `.align` directive assemble correctly but are not yet coloured in the editor.
 
 ## License
 
-MIT
+MIT, see [LICENSE](LICENSE).
