@@ -87,9 +87,11 @@ w:   .word 1, 2
 h:   .half 3, 4
 b:   .byte 5, 6
 sp:  .space 8
+.align 2
 
 .text
 .globl main
+.global main
 main:
     add $t0, $t1, $t2
     addi $t0, $t1, -4
@@ -107,6 +109,9 @@ main:
     sll $t0, $t1, 2
     srl $t0, $t1, 2
     sra $t0, $t1, 2
+    sllv $t0, $t1, $t2
+    srlv $t0, $t1, $t2
+    srav $t0, $t1, $t2
     slt $t0, $t1, $t2
     slti $t0, $t1, 10
     sltu $t0, $t1, $t2
@@ -115,6 +120,7 @@ main:
     lw $t1, 0($t0)
     sw $t1, 0($t0)
     lh $t1, 0($t0)
+    lhu $t1, 0($t0)
     sh $t1, 0($t0)
     lb $t1, 0($t0)
     lbu $t1, 0($t0)
@@ -123,10 +129,16 @@ main:
     bne $t0, $t1, next
     blez $zero, next
     bgtz $t0, next
+    bltz $t0, next
+    bgez $t0, next
+    beqz $t0, next
+    bnez $t0, next
     j next
     jal helper
     mult $t0, $t1
+    multu $t0, $t1
     div $t0, $t1
+    divu $t0, $t1
     mul $t0, $t1, $t2
     rem $t0, $t1, $t2
     mfhi $t2
